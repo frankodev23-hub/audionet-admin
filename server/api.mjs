@@ -60,6 +60,8 @@ function authHeaders(key, bearer = key) {
 async function rest(config, path, body) {
   const { response, content } = await upstream(config.base + '/rest/v1/' + path, authHeaders(config.service), body);
   if (response.ok) return content;
+  if (content?.message === 'Package changed') throw new ApiError(409, 'Otro cambio actualizó el paquete. Vuelve a cargar Recargas.');
+  if (content?.code === '23503') throw new ApiError(400, 'La cuenta indicada no existe.');
   if (content?.message === 'Recovery cooldown') throw new ApiError(429, 'Espera un minuto antes de volver a enviar.');
   if (content?.code === '23505') throw new ApiError(409, 'El cliente de Stripe ya está vinculado a otra cuenta.');
   if (content?.code === '42501' && response.status === 403) throw new ApiError(403, 'Tu rol no permite esta operación.');
@@ -121,6 +123,38 @@ async function stripe(config, path, query) {
 
 async function change(config, actor, target, action, details) {
   return rpc(config, 'an_admin_change', { p_actor: actor.id, p_target: target, p_action: action, p_details: details });
+}
+
+async function rechargePackages(config, actor, request, url) {
+  if (!['owner','admin'].includes(actor.role)) throw new ApiError(403, 'Tu rol no permite administrar recargas.');
+  if (request.method === 'GET') {
+    const start = offset(url);
+    const rows = await rest(config, select('audionet_recharge_packages', {
+      select: 'id,wallet,label,amount_cents,minutes,active,target_user_id,allow_while_paused,revision,updated_at',
+      order: 'wallet.asc,amount_cents.asc,id.asc', limit: '26', offset: String(start),
+    }));
+    return json(paginate(rows, start));
+  }
+  if (request.method !== 'POST') throw new ApiError(405, 'Método no permitido.');
+  const body = await readBody(request);
+  const label = typeof body.label === 'string' ? body.label.trim() : '';
+  if (!label || label.length > 80 || !['live','test'].includes(body.wallet)
+    || !Number.isInteger(body.amount_cents) || body.amount_cents < 100 || body.amount_cents > 999999
+    || !Number.isInteger(body.minutes) || body.minutes < 1 || body.minutes > 100000
+    || typeof body.active !== 'boolean' || typeof body.allow_while_paused !== 'boolean'
+    || (body.target_user_id !== null && !VALID_ID.test(body.target_user_id ?? ''))
+    || (body.allow_while_paused && !body.target_user_id)
+    || (body.id !== null && (!VALID_ID.test(body.id ?? '') || !Number.isInteger(body.revision)
+      || body.revision < 1 || body.revision >= 2147483647))) {
+    throw new ApiError(400, 'Revisa el nombre, el precio, los minutos y la cuenta de prueba.');
+  }
+  const id = await rpc(config, 'an_admin_save_recharge_package', {
+    p_actor: actor.id, p_id: body.id, p_revision: body.id ? body.revision : null,
+    p_details: { label, wallet: body.wallet, amount_cents: body.amount_cents,
+      minutes: body.minutes, active: body.active, target_user_id: body.target_user_id,
+      allow_while_paused: body.allow_while_paused },
+  });
+  return json({ id });
 }
 
 async function update(config, actor, target, body) {
@@ -195,6 +229,7 @@ export async function handle(request) {
     const token = request.headers.get('cookie')?.split(';').map(item => item.trim())
       .find(item => item.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
     const actor = await identity(config, token);
+    if (path === 'recharge-packages') return await rechargePackages(config, actor, request, url);
     const [, target, section] = /^users\/([^/]+)(?:\/(subscriptions))?$/.exec(path) ?? [];
     if (target && !VALID_ID.test(target)) throw new ApiError(400, 'Usuario inválido.');
     if (request.method === 'PATCH' && target && !section) return await update(config, actor, target, await readBody(request));
@@ -218,7 +253,7 @@ export async function handle(request) {
       if (!['live','test'].includes(wallet)) throw new ApiError(400, 'Saldo inválido.');
       const rows = await rest(config, select('credit_movements', {
         select: 'id,user_id,wallet,kind,reference,seconds,amount_cents,label,created_at',
-        kind: `eq.stripe_${wallet}`, wallet: `eq.${wallet}`, order: 'id.desc', limit: '26', offset: String(start),
+        kind: `in.(stripe_${wallet},square_${wallet})`, wallet: `eq.${wallet}`, order: 'id.desc', limit: '26', offset: String(start),
         ...(user ? { user_id: 'eq.' + user } : {}),
       }));
       return json(paginate(rows, start));

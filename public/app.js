@@ -107,11 +107,11 @@ function login(note = '') {
     node('section', { class: 'login-form' }, loginForm)));
 }
 
-const sections = { report: 'Resumen', users: 'Usuarios', payments: 'Pagos', audit: 'Auditoría' };
+const sections = { report: 'Resumen', users: 'Usuarios', payments: 'Pagos', packages: 'Recargas', audit: 'Auditoría' };
 
 function shell() {
   const nav = node('nav', { 'aria-label': 'Secciones' }, Object.entries(sections)
-    .filter(([key]) => key !== 'audit' || ['owner','admin'].includes(actor.role))
+    .filter(([key]) => !['audit','packages'].includes(key) || ['owner','admin'].includes(actor.role))
     .map(([key, label]) => button(label, () => navigate(key), '', { 'data-section': key })));
   view = node('section', { class: 'view' });
   globalMessage = node('div', { class: 'message', role: 'status' });
@@ -207,11 +207,11 @@ async function usersPage({ offset = 0 }) {
 }
 
 function paymentTable(rows, showUser = true) {
-  const headers = ['Fecha', 'Importe', 'Minutos', 'Sesión de Stripe'];
+  const headers = ['Fecha', 'Importe', 'Minutos', 'Proveedor', 'Referencia'];
   if (showUser) headers.splice(1, 0, 'Usuario');
   return table(headers, rows.map(row => {
     const values = [date(row.created_at), dollars.format(row.amount_cents / 100),
-      number.format(row.seconds / 60), node('span', { class: 'code' }, row.reference)];
+      number.format(row.seconds / 60), row.kind.startsWith('square_') ? 'Square' : 'Stripe', node('span', { class: 'code' }, row.reference)];
     if (showUser) values.splice(1, 0, button(row.user_id, () => navigate('user', { id: row.user_id }), 'link code'));
     return values;
   }), 'Sin pagos acreditados en este entorno.');
@@ -220,7 +220,7 @@ function paymentTable(rows, showUser = true) {
 async function paymentsPage({ offset = 0, wallet = 'live', id }) {
   const query = new URLSearchParams({ offset, wallet, ...(id ? { user: id } : {}) });
   const result = await api('payments?' + query);
-  return [heading('Pagos', id ? 'Recargas acreditadas para esta cuenta.' : 'Recargas acreditadas de Stripe.'),
+  return [heading('Pagos', id ? 'Recargas acreditadas para esta cuenta.' : 'Recargas acreditadas por proveedor.'),
     id ? button('Volver a la cuenta', () => navigate('user', { id }), 'link back') : null,
     panel(null, form([options('Entorno', 'wallet', [['live','Producción'],['test','Pruebas']], wallet)],
       'Aplicar', data => navigate('payments', { wallet: data.get('wallet'), id }), 'toolbar'),
@@ -324,20 +324,89 @@ async function userPage({ id, after }) {
   ];
 }
 
+function packageForm(row, offset) {
+  const feedback = node('p', { class: 'message', role: 'status' });
+  return form([
+    field('Nombre', 'label', { required: true, maxlength: 80, value: row?.label ?? '' }),
+    options('Entorno', 'wallet', [['live', 'Producción'], ['test', 'Pruebas']], row?.wallet ?? 'live'),
+    field('Precio en USD', 'price', {
+      required: true, inputmode: 'decimal', placeholder: '1.00',
+      value: row ? (row.amount_cents / 100).toFixed(2) : '',
+    }),
+    field('Minutos', 'minutes', { type: 'number', min: 1, max: 100000, step: 1, required: true, value: row?.minutes ?? '' }),
+    field('UUID de la cuenta (opcional)', 'target', { maxlength: 36, value: row?.target_user_id ?? '' }),
+    node('label', { class: 'check' }, node('input', { name: 'active', type: 'checkbox', checked: row?.active }), 'Paquete activo'),
+    node('label', { class: 'check' }, node('input', { name: 'during_pause', type: 'checkbox', checked: row?.allow_while_paused }),
+      'Permitir durante la pausa a la cuenta indicada'),
+    feedback,
+  ], 'Guardar paquete', async data => {
+    const price = String(data.get('price')).trim().replace(',', '.');
+    if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(price)) {
+      showMessage(feedback, 'Usa un precio entre $1.00 y $9,999.99 con hasta dos decimales.', true);
+      return;
+    }
+    const [whole, fraction = ''] = price.split('.');
+    const payload = {
+      id: row?.id ?? null,
+      revision: row?.revision ?? null,
+      label: data.get('label'),
+      wallet: data.get('wallet'),
+      amount_cents: Number(whole) * 100 + Number(fraction.padEnd(2, '0')),
+      minutes: Number(data.get('minutes')),
+      active: data.has('active'),
+      target_user_id: String(data.get('target')).trim() || null,
+      allow_while_paused: data.has('during_pause'),
+    };
+    try {
+      await api('recharge-packages', 'POST', payload);
+      if (current === 'packages' && feedback.isConnected) {
+        await navigate('packages', { offset }, 'Paquete guardado.');
+      }
+    } catch (error) {
+      showMessage(feedback, error.message, true);
+    }
+  });
+}
+
+async function packagesPage({ offset = 0, editing = null, create = false }) {
+  const result = await api('recharge-packages?' + new URLSearchParams({ offset }));
+  const selected = result.rows.find(row => row.id === editing);
+  const showForm = create || selected;
+  return [
+    heading('Recargas', 'Configura los paquetes de Square que se venden en Mi cuenta.'),
+    panel(null,
+      node('div', {}, button('Agregar paquete', () => navigate('packages', { offset, create: true }), 'primary')),
+      table(['Paquete', 'Precio', 'Minutos', 'Entorno', 'Disponibilidad', 'Cuenta', 'Acción'],
+        result.rows.map(row => [
+          row.label, dollars.format(row.amount_cents / 100), number.format(row.minutes),
+          row.wallet === 'live' ? 'Producción' : 'Pruebas',
+          badge(row.active ? 'Activo' : 'Inactivo', row.active ? 'good' : ''),
+          row.target_user_id ? node('span', { class: 'code' },
+            row.target_user_id, row.allow_while_paused ? node('small', {}, 'Disponible durante la pausa') : null) : 'Todas',
+          button('Editar', () => navigate('packages', { offset, editing: row.id }), 'link'),
+        ]), 'Aún no hay paquetes.'),
+      pager(offset, result.next, value => navigate('packages', { offset: value }))),
+    ...(showForm ? [panel(create ? 'Agregar paquete' : 'Editar ' + selected.label,
+      packageForm(selected, offset),
+      node('div', {}, button('Cancelar', () => navigate('packages', { offset }))))] : []),
+  ];
+}
+
 async function auditPage({ offset = 0 }) {
   const result = await api('audit?' + new URLSearchParams({ offset }));
-  const labels = { role: 'Rol', name: 'Nombre', settings: 'Condiciones del cliente',
+  const labels = { role: 'Rol', name: 'Nombre', settings: 'Condiciones del cliente', recharge_package: 'Paquete de recarga',
     recovery_requested: 'Recuperación solicitada', recovery_sent: 'Envío aceptado' };
   return [heading('Auditoría', 'Registro de cambios del equipo administrativo.'),
-    panel(null, table(['Fecha', 'Acción', 'Operador', 'Cuenta', 'Cambio'], result.rows.map(row => [
+    panel(null, table(['Fecha', 'Acción', 'Operador', 'Registro', 'Cambio'], result.rows.map(row => [
       date(row.created_at), labels[row.action] ?? row.action,
       node('span', { class: 'code' }, row.actor),
-      button(row.target, () => navigate('user', { id: row.target }), 'link code'),
+      row.action === 'recharge_package' ? node('span', { class: 'code' }, row.target)
+        : button(row.target, () => navigate('user', { id: row.target }), 'link code'),
       node('span', { class: 'code' }, JSON.stringify(row.details.change ?? {})),
     ])), pager(offset, result.next, value => navigate('audit', { offset: value })))];
 }
 
-const pages = { report: reportPage, users: usersPage, user: userPage, payments: paymentsPage, audit: auditPage };
+const pages = { report: reportPage, users: usersPage, user: userPage, payments: paymentsPage, packages: packagesPage, audit: auditPage };
 try {
   actor = await api('session');
   shell();
