@@ -29,7 +29,7 @@ createServer(async (req, res) => {
     const content = await readFile(new URL('../public/' + file[0], import.meta.url));
     res.writeHead(200, {
       'Content-Type': file[1] + '; charset=utf-8',
-      'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'X-Robots-Tag': 'noindex, nofollow',

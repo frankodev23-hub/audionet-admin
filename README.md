@@ -6,8 +6,8 @@ Panel privado en español para **frankodev.online**. El sitio público **AudioNe
 
 | Perfil del equipo | Permisos |
 | --- | --- |
-| Propietario | Acceso administrativo completo y asignación de roles a cuentas existentes. Se crea desde el SQL Editor. |
-| Administrador | Consulta, edición del nombre, recuperación de contraseña, planes, créditos ilimitados, bloqueo, vínculo con Stripe y auditoría. |
+| Propietario | Acceso administrativo completo, alta de usuarios y asignación de roles. El propietario inicial se crea desde el SQL Editor. |
+| Administrador | Alta de clientes, consulta, edición del nombre, recuperación de contraseña, planes, créditos ilimitados, bloqueo, vínculo con Stripe y auditoría. |
 | Soporte | Consulta de cuentas y pagos, edición de nombre y envío de recuperación a clientes. |
 | Consulta | Lectura de cuentas, pagos, suscripciones e indicadores. |
 
@@ -36,6 +36,16 @@ git apply --ignore-space-change /ruta/al/panel/integration/audio-net-blocked-acc
 ```
 
 4. Para la recuperación, usa una pantalla existente que reciba el enlace de Supabase o copia `integration/frontend/src/app/reset-password/page.tsx` al proyecto público Next.js de AudioNet. Configura en el frontend público `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY`, ambos públicos. La página incluida usa el enlace de recuperación predeterminado de Supabase y redirige al enlace de login `/login` una vez actualizado el password. En **Authentication → URL Configuration**, autoriza la URL exacta de la página (por ejemplo, `https://audionet.site/reset-password`). Configura el correo saliente de Supabase y prueba el flujo real con una cuenta de pruebas.
+
+## Alta de usuarios desde el panel
+
+Aplica primero la migración de AudioNet `20261129120000_user_profiles.sql` si aún no está instalada. Luego ejecuta [la migración de alta de usuarios](supabase/migrations/20261129130000_admin_create_users.sql) en la misma base de datos que usa el panel. En una instalación existente, se aplica solo la migración nueva.
+
+En **Usuarios → Nuevo usuario**, un administrador puede crear clientes y un propietario puede crear también cuentas de equipo. El operador verifica el correo antes de confirmarlo y elige una contraseña inicial. Se registran el perfil, las condiciones aplicables y la auditoría. El registro público de AudioNet sigue su flujo habitual.
+
+## Seguridad y fotografía de usuarios
+
+Después de la migración de alta, ejecuta [la migración de gestión de usuarios](supabase/migrations/20261129140000_admin_manage_users.sql). El propietario puede cambiar la contraseña de otras cuentas y eliminar su acceso mediante el borrado lógico de Supabase Auth. Los historiales de AudioNet se conservan. Las cuentas propietarias cambian su propia contraseña desde **Mi cuenta**, con la contraseña actual. Desde la ficha, los roles autorizados pueden guardar o quitar una fotografía.
 
 ## Arranque local
 
