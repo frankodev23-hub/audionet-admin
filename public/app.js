@@ -9,6 +9,10 @@ let revision = 0;
 let current = 'report';
 let globalMessage;
 let userSearch = '';
+let supportTimer;
+let unreadSupport = new Map();
+let unreadRevision = 0;
+let unreadSupportUnavailable = false;
 
 function node(tag, attributes = {}, ...children) {
   const element = document.createElement(tag);
@@ -36,6 +40,8 @@ const iconPaths = {
   check: 'm5 12 4 4L19 6',
   addUser: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M19 8v8m-4-4h8',
   close: 'm6 6 12 12M18 6 6 18',
+  bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
+  support: 'M4 5h16v11H9l-5 4zm4 4h8m-8 3h5',
   account: 'M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
 };
 
@@ -184,6 +190,11 @@ function options(label, name, values, selected) {
 }
 
 function login(note = '', error = Boolean(note)) {
+  clearInterval(supportTimer);
+  document.removeEventListener('visibilitychange', refreshSupportUnread);
+  unreadSupport.clear();
+  unreadSupportUnavailable = false;
+  unreadRevision++;
   revision++;
   actor = null;
   const feedback = node('div', { class: 'message', role: 'status' });
@@ -208,12 +219,55 @@ function login(note = '', error = Boolean(note)) {
     node('section', { class: 'login-form' }, loginForm)));
 }
 
-const sections = { report: 'Resumen', users: 'Usuarios', payments: 'Pagos', packages: 'Recargas', audit: 'Auditoría' };
+const sections = { report: 'Resumen', users: 'Usuarios', payments: 'Pagos', packages: 'Recargas', support: 'Soporte', audit: 'Auditoría' };
+
+function updateSupportBadges() {
+  const total = [...unreadSupport.values()].reduce((count, unread) => count + unread, 0);
+  for (const label of app.querySelectorAll('[data-support-unread]')) {
+    const receipt = label.dataset.supportUnread;
+    const count = receipt ? unreadSupport.get(receipt) ?? 0 : total;
+    const unavailable = !receipt && unreadSupportUnavailable;
+    label.hidden = !count && !unavailable;
+    label.textContent = unavailable ? '!' : count > 99 && !receipt ? '99+' : String(count);
+    if (unavailable) label.setAttribute('aria-label', 'No se pudieron consultar los avisos de soporte');
+    else label.removeAttribute('aria-label');
+  }
+  for (const notice of app.querySelectorAll('[data-support-unread-error]')) {
+    notice.hidden = !unreadSupportUnavailable;
+  }
+  for (const notice of app.querySelectorAll('[data-support-new-replies]')) {
+    notice.hidden = !unreadSupport.get(notice.dataset.supportNewReplies);
+  }
+}
+
+async function refreshSupportUnread() {
+  if (!actor || actor.role === 'viewer' || document.visibilityState === 'hidden') return;
+  const version = ++unreadRevision;
+  try {
+    const rows = await api('support/unread');
+    if (actor && version === unreadRevision) {
+      unreadSupportUnavailable = false;
+      unreadSupport = new Map(rows.map(row => [row.receipt, row.unread]));
+      updateSupportBadges();
+    }
+  } catch {
+    if (actor && version === unreadRevision) {
+      unreadSupportUnavailable = true;
+      updateSupportBadges();
+    }
+  }
+}
+
+function unreadBadge(receipt = '') {
+  return node('span', { class: 'support-alert-count', 'data-support-unread': receipt, hidden: true, 'aria-live': 'polite' });
+}
 
 function shell() {
   const nav = node('nav', { 'aria-label': 'Secciones' }, Object.entries(sections)
     .filter(([key]) => !['audit','packages'].includes(key) || ['owner','admin'].includes(actor.role))
-    .map(([key, label]) => button([icon(key), node('span', {}, label)], () => navigate(key), '', { 'data-section': key })));
+    .filter(([key]) => key !== 'support' || actor.role !== 'viewer')
+    .map(([key, label]) => button([icon(key), node('span', {}, label), ...(key === 'support' ? [unreadBadge()] : [])],
+      () => navigate(key), '', { 'data-section': key })));
   view = node('section', { class: 'view' });
   globalMessage = node('div', { class: 'message', role: 'status' });
   app.replaceChildren(node('div', { class: 'shell' },
@@ -223,10 +277,19 @@ function shell() {
     }, 'logout', { 'aria-label': 'Cerrar sesión', 'data-tooltip': 'Salir del panel' })),
     node('div', { class: 'content' }, node('header', { class: 'topline' },
       node('span', { class: 'account-email' }, actor.email),
+      actor.role !== 'viewer' ? button([icon('bell'), unreadBadge()], () => navigate('support'), 'account-button support-bell', {
+        'aria-label': 'Notificaciones de soporte', 'data-tooltip': 'Notificaciones de soporte',
+      }) : null,
       button([icon('account'), 'Mi cuenta'], () => navigate('account'), 'account-button', {
         'aria-label': 'Mi cuenta', 'data-tooltip': 'Mi cuenta', 'data-section': 'account',
       }), badge(roles[actor.role] ?? actor.role)),
     globalMessage, view)));
+  clearInterval(supportTimer);
+  if (actor.role !== 'viewer') {
+    void refreshSupportUnread();
+    supportTimer = setInterval(refreshSupportUnread, 20000);
+    document.addEventListener('visibilitychange', refreshSupportUnread);
+  }
 }
 
 async function navigate(page, params = {}, feedback = '') {
@@ -236,7 +299,7 @@ async function navigate(page, params = {}, feedback = '') {
   current = page;
   const version = ++revision;
   for (const item of app.querySelectorAll('[data-section]')) {
-    if (item.dataset.section === (['user', 'new-user'].includes(page) ? 'users' : page)) item.setAttribute('aria-current', 'page');
+    if (item.dataset.section === (['user', 'new-user'].includes(page) ? 'users' : page === 'support-ticket' ? 'support' : page)) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
   showMessage(globalMessage, feedback);
@@ -244,7 +307,10 @@ async function navigate(page, params = {}, feedback = '') {
   view.replaceChildren(node('p', { class: 'view-loading', role: 'status' }, 'Cargando…'));
   try {
     const content = await pages[page](params);
-    if (version === revision) view.replaceChildren(node('div', { class: 'view-content' }, content));
+    if (version === revision) {
+      view.replaceChildren(node('div', { class: 'view-content' }, content));
+      updateSupportBadges();
+    }
   } catch (error) {
     if (version === revision) {
       const message = node('div');
@@ -720,7 +786,109 @@ async function auditPage({ offset = 0 }) {
     ])), pager(offset, result.next, value => navigate('audit', { offset: value })))];
 }
 
-const pages = { report: reportPage, account: accountPage, users: usersPage, 'new-user': newUserPage, user: userPage, payments: paymentsPage, packages: packagesPage, audit: auditPage };
+const supportStates = {
+  open: 'Abierta', in_progress: 'En revisión', waiting_customer: 'Esperando al cliente', resolved: 'Resuelta',
+};
+const supportKinds = { support: 'Consulta', claim: 'Reclamo', complaint: 'Queja' };
+
+async function supportPage({ offset = 0, status = '' }) {
+  const result = await api('support?' + new URLSearchParams({ offset, status }));
+  return [
+    heading('Soporte', 'Revisa los formularios, responde y actualiza su estado.'),
+    node('div', { hidden: true, 'data-support-unread-error': '', role: 'status' },
+      node('p', { class: 'notice' }, 'No se pudieron consultar los avisos de soporte.'),
+      button('Reintentar avisos', refreshSupportUnread)),
+    panel(null, form([options('Estado', 'status', [['', 'Todos'], ...Object.entries(supportStates)], status)],
+      'Aplicar', data => navigate('support', { status: data.get('status') }), 'toolbar'),
+    table(['Solicitud', 'Tipo', 'Correo', 'Estado', 'Última actividad'], result.rows.map(ticket => [
+      node('div', { class: 'ticket-subject' },
+        button(ticket.details.subject || ticket.receipt, () => navigate('support-ticket', { receipt: ticket.receipt, status }), 'link'),
+        unreadBadge(ticket.receipt)),
+      supportKinds[ticket.kind],
+      ticket.email,
+      badge(supportStates[ticket.status], ticket.status === 'resolved' ? 'good' : ''),
+      date(ticket.updated_at),
+    ]), 'No hay solicitudes para este estado.'), pager(offset, result.next, value => navigate('support', { offset: value, status }))),
+  ];
+}
+
+function supportMessage(receipt, message) {
+  const attachments = node('div', { class: 'ticket-images' });
+  const feedback = node('div', { class: 'message', role: 'status' });
+  const staff = message.author === 'support';
+  return node('article', { class: 'ticket-message ' + (staff ? 'ticket-staff' : 'ticket-customer') },
+    node('header', { class: 'ticket-message-header' },
+      node('strong', {}, icon(staff ? 'support' : 'account'), staff ? 'AudioNet' : 'Cliente'),
+      node('time', { datetime: message.created_at, class: 'secondary' }, date(message.created_at))),
+    message.body ? node('p', {}, message.body) : null,
+    message.image_count ? node('div', {}, button('Ver imágenes (' + message.image_count + ')', async event => {
+      const trigger = event.currentTarget;
+      trigger.disabled = true;
+      try {
+        const result = await api('support/' + receipt + '/images/' + message.id);
+        attachments.replaceChildren(...result.images.map((image, index) =>
+          node('a', { href: 'data:image/jpeg;base64,' + image, download: 'AudioNet-' + message.id + '-' + (index + 1) + '.jpg' },
+            node('img', { alt: 'Descargar imagen ' + (index + 1), src: 'data:image/jpeg;base64,' + image }))));
+        trigger.remove();
+      } catch (error) {
+        showMessage(feedback, error.message, true);
+        trigger.disabled = false;
+      }
+    })) : null,
+    attachments, feedback);
+}
+
+async function supportTicketPage({ receipt, status = '', offset = 0 }) {
+  const { ticket, rows, next } = await api('support/' + receipt + '?' + new URLSearchParams({ offset }));
+  const feedback = node('div', { class: 'message', role: 'status' });
+  const details = ticket.details;
+  const optional = [['Nombre', details.name], ['Teléfono', details.phone], ['Importe', details.amount], ['Solución solicitada', details.request]];
+  const thread = panel('Conversación',
+    node('div', { class: 'ticket-new-replies', hidden: true, 'data-support-new-replies': receipt },
+      node('p', { role: 'status' }, 'Hay mensajes nuevos del cliente.'),
+      button('Ver mensajes recientes', () => navigate('support-ticket', { receipt, status }))),
+    ...(rows.length ? [...rows].reverse().map(message => supportMessage(receipt, message)) : [node('p', { class: 'notice' }, 'Aún no hay respuestas.')]),
+    pager(offset, next, value => navigate('support-ticket', { receipt, status, offset: value })));
+  const read = rows.filter(message => message.author === 'customer').map(message => message.id);
+  requestAnimationFrame(async () => {
+    if (!thread.isConnected || document.visibilityState !== 'visible') return;
+    try {
+      await api('support/' + receipt + '/read', 'POST', { messages: read });
+      await refreshSupportUnread();
+    } catch {
+      // Leave the notification unread when recording the view fails.
+    }
+  });
+  return [
+    button('Volver a soporte', () => navigate('support', { status }), 'link back'),
+    heading(details.subject || receipt),
+    panel('Formulario original',
+      node('p', {}, supportKinds[ticket.kind], ' · ', ticket.email, ' · ', date(ticket.created_at)),
+      node('p', { class: 'code' }, receipt),
+      ticket.claim_number ? node('p', {}, 'Hoja de reclamación ', String(ticket.claim_number)) : null,
+      node('p', { class: 'ticket-body' }, details.description || 'Sin descripción.'),
+      ...optional.filter(([, value]) => value).map(([label,value]) => node('p', { class: 'ticket-body' }, label + ' · ', value))),
+    thread,
+    panel('Responder o cambiar estado', form([
+      options('Estado de la solicitud', 'status', Object.entries(supportStates), ticket.status),
+      node('label', {}, 'Respuesta visible para el cliente', node('textarea', {name: 'body', rows: 5, maxlength: 4000})),
+      feedback,
+    ], 'Guardar', async data => {
+      const body = String(data.get('body') || '').trim();
+      const newStatus = data.get('status');
+      if (!body && newStatus === ticket.status) {
+        showMessage(feedback, 'Escribe una respuesta o cambia el estado.', true);
+        return;
+      }
+      try {
+        await api('support/' + receipt, 'PATCH', { body, status: newStatus });
+        if (feedback.isConnected) await navigate('support-ticket', { receipt, status }, 'Solicitud actualizada.');
+      } catch (error) { showMessage(feedback, error.message, true); }
+    })),
+  ];
+}
+
+const pages = { report: reportPage, account: accountPage, users: usersPage, 'new-user': newUserPage, user: userPage, payments: paymentsPage, packages: packagesPage, audit: auditPage, support: supportPage, 'support-ticket': supportTicketPage };
 try {
   actor = await api('session');
   shell();

@@ -329,6 +329,69 @@ async function update(config, actor, target, body) {
   return json({ ok: true });
 }
 
+const supportStatuses = ['open', 'in_progress', 'waiting_customer', 'resolved'];
+const supportTicketColumns = 'receipt,claim_number,kind,email,status,created_at,updated_at,details';
+
+async function supportTickets(config, actor, request, url, path) {
+  if (!['owner', 'admin', 'support'].includes(actor.role)) {
+    throw new ApiError(403, 'Tu rol no permite consultar solicitudes de soporte.');
+  }
+  if (path === 'support/unread' && request.method === 'GET') {
+    return json(await rpc(config, 'an_support_unread', { p_user: actor.id, p_staff: true }));
+  }
+  const [, receipt, action, imageMessage] = /^support(?:\/([^/]+)(?:\/(read|images)(?:\/([^/]+))?)?)?$/.exec(path) ?? [];
+  if (path !== 'support' && !VALID_ID.test(receipt ?? '')) throw new ApiError(404, 'Solicitud no encontrada.');
+  if (action === 'images' && !VALID_ID.test(imageMessage ?? '')) throw new ApiError(404, 'Adjunto no encontrado.');
+  if (action === 'read' && !imageMessage && request.method === 'POST') {
+    const { messages } = await readBody(request);
+    if (!Array.isArray(messages) || messages.length > 25 || messages.some(message => typeof message !== 'string' || !VALID_ID.test(message))) {
+      throw new ApiError(400, 'Identificadores de mensajes inválidos.');
+    }
+    await rpc(config, 'an_support_mark_read', {
+      p_user: actor.id, p_staff: true, p_receipt: receipt, p_messages: messages,
+    });
+    return json({ ok: true });
+  }
+  if (action && !(action === 'images' && request.method === 'GET')) throw new ApiError(405, 'Método no permitido.');
+  if (request.method === 'PATCH' && receipt && !imageMessage) {
+    const body = await readBody(request, 20000);
+    const message = typeof body.body === 'string' ? body.body.trim() : '';
+    if (!supportStatuses.includes(body.status) || message.length > 4000) throw new ApiError(400, 'Revisa el mensaje y el estado.');
+    const found = await rpc(config, 'an_staff_support_reply', {
+      p_actor: actor.id, p_receipt: receipt, p_body: message, p_status: body.status,
+    });
+    if (!found) throw new ApiError(404, 'Solicitud no encontrada.');
+    return json({ ok: true });
+  }
+  if (request.method !== 'GET') throw new ApiError(405, 'Método no permitido.');
+  if (imageMessage) {
+    const [row] = await rest(config, select('audionet_support_messages', {
+      select: 'images', receipt: 'eq.' + receipt, id: 'eq.' + imageMessage, limit: '1',
+    }));
+    if (!row) throw new ApiError(404, 'Adjunto no encontrado.');
+    return json(row);
+  }
+  const start = offset(url);
+  if (receipt) {
+    const [ticket] = await rest(config, select('audionet_support_requests', {
+      select: supportTicketColumns, receipt: 'eq.' + receipt, limit: '1',
+    }));
+    if (!ticket) throw new ApiError(404, 'Solicitud no encontrada.');
+    const messages = await rest(config, select('audionet_support_messages', {
+      select: 'id,author,body,image_count,created_at', receipt: 'eq.' + receipt,
+      order: 'created_at.desc,id.asc', limit: '26', offset: String(start),
+    }));
+    return json({ ticket, ...paginate(messages, start) });
+  }
+  const status = url.searchParams.get('status') ?? '';
+  if (status && !supportStatuses.includes(status)) throw new ApiError(400, 'Estado inválido.');
+  const rows = await rest(config, select('audionet_support_requests', {
+    select: supportTicketColumns, order: 'updated_at.desc,receipt.asc', limit: '26', offset: String(start),
+    ...(status ? { status: 'eq.' + status } : {}),
+  }));
+  return json(paginate(rows, start));
+}
+
 export async function handle(request) {
   try {
     const config = settings();
@@ -358,6 +421,7 @@ export async function handle(request) {
     const actor = await identity(config, token);
     if (path === 'users' && request.method === 'POST') return await createUser(config, actor, await readBody(request));
     if (path === 'account/password' && request.method === 'POST') return await ownPassword(config, actor, await readBody(request));
+    if (path === 'support' || path.startsWith('support/')) return await supportTickets(config, actor, request, url, path);
     if (path === 'recharge-packages') return await rechargePackages(config, actor, request, url);
     const [, target, section] = /^users\/([^/]+)(?:\/(subscriptions|avatar|password))?$/.exec(path) ?? [];
     if (target && !VALID_ID.test(target)) throw new ApiError(400, 'Usuario inválido.');

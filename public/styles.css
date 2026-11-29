@@ -341,3 +341,29 @@ form.stack button { justify-self: start; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, dialog::backdrop { animation: none !important; transition: none !important; }
 }
+
+.ticket-body, .ticket-message p { white-space: pre-wrap; overflow-wrap: anywhere; }
+".ticket-message { display: grid; gap: .65rem; width: min(100%, 46rem); border: 1px solid var(--border); border-inline-start-width: 4px; border-radius: 13px; padding: .85rem; color: var(--ink); }
+.ticket-message.ticket-customer { margin-inline-end: auto; background: #e9eff8; border-inline-start-color: #64748b; }
+.ticket-message.ticket-staff { margin-inline-start: auto; background: #ece7ff; border-inline-start-color: #5234d8; }
+.ticket-message p { color: var(--ink); }
+.ticket-message-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.ticket-message-header strong { display: inline-flex; gap: .35rem; align-items: center; border-radius: 20px; padding: .2rem .65rem; background: white; color: #24314e; font-size: .83rem; }
+.ticket-staff .ticket-message-header strong { background: #4526b7; color: white; }
+.ticket-message-header .icon { width: 15px; height: 15px; }
+.ticket-subject, .ticket-new-replies { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ticket-new-replies { justify-content: space-between; border: 1px solid #ccc0f8; border-radius: 12px; background: #f2edff; padding: .8rem; }
+.support-alert-count { display: inline-grid; min-width: 1.2rem; min-height: 1.2rem; place-items: center; border-radius: 100px; padding-inline: .25rem; background: #b12439; color: white; font-size: .73rem; font-weight: 750; }
+.support-alert-count[hidden], .ticket-new-replies[hidden] { display: none; }
+.support-bell, .sidebar nav button[data-section=support] { position: relative; }
+.support-bell .support-alert-count { position: absolute; top: -3px; right: -3px; }
+@media (max-width: 760px) {
+  .sidebar nav button[data-section=support] .support-alert-count { position: absolute; top: -2px; right: 0; }
+}
+.ticket-images { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ticket-images:empty { display: none; }
+.ticket-images img { display: block; width: 128px; height: 96px; object-fit: contain; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.stack textarea { width: 100%; font: inherit; padding: .55rem .65rem; border: 1px solid #cdd2e4; border-radius: 10px; resize: vertical; }
+@media (max-width: 355px) {
+  .sidebar nav button { font-size: .59rem; overflow-wrap: anywhere; }
+}

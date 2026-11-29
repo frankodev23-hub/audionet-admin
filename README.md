@@ -81,3 +81,7 @@ Abre `http://localhost:8888`. Usa una copia de la base de datos para las primera
 - `netlify/functions/` conecta los endpoints con Netlify.
 - `supabase/` contiene la migración de administración.
 - `integration/` contiene los cambios que se incorporan al sitio público.
+
+### Bandeja de soporte
+
+Aplica primero en el Supabase compartido la migración `20261129160000_support_threads.sql` del repositorio AudioNet. Después, en **Soporte**, los roles Propietario, Administrador y Soporte pueden abrir formularios, responder al cliente, ver los adjuntos y actualizar el estado. Las respuestas se muestran en **Mis solicitudes** del cliente.
