@@ -868,6 +868,18 @@ async function supportTicketPage({ receipt, status = '', offset = 0 }) {
       ticket.claim_number ? node('p', {}, 'Hoja de reclamación ', String(ticket.claim_number)) : null,
       node('p', { class: 'ticket-body' }, details.description || 'Sin descripción.'),
       ...optional.filter(([, value]) => value).map(([label,value]) => node('p', { class: 'ticket-body' }, label + ' · ', value))),
+    ticket.refund ? panel('Reembolso de Square',
+      node('p', {}, ({ requested: 'Solicitado', in_review: 'En revisión', pending: 'Pendiente en Square',
+        completed: 'Reembolsado', partial: 'Reembolso parcial', failed: 'Fallido', rejected: 'Rechazado' })[ticket.refund.status]),
+      node('p', {}, 'Importe confirmado por Square: USD ' + (ticket.refund.refunded_cents / 100).toFixed(2)),
+      ['owner','admin'].includes(actor.role) && ['requested','in_review'].includes(ticket.refund.status)
+        ? button('Rechazar y liberar minutos', async () => {
+          if (!window.confirm('¿Rechazar la solicitud y devolver los minutos retenidos?')) return;
+          try {
+            await api('support/' + receipt + '/reject-refund', 'POST');
+            await navigate('support-ticket', { receipt, status }, 'Solicitud rechazada.');
+          } catch (error) { showMessage(feedback, error.message, true); }
+        }) : null) : null,
     thread,
     panel('Responder o cambiar estado', form([
       options('Estado de la solicitud', 'status', Object.entries(supportStates), ticket.status),

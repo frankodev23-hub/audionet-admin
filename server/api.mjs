@@ -339,9 +339,15 @@ async function supportTickets(config, actor, request, url, path) {
   if (path === 'support/unread' && request.method === 'GET') {
     return json(await rpc(config, 'an_support_unread', { p_user: actor.id, p_staff: true }));
   }
-  const [, receipt, action, imageMessage] = /^support(?:\/([^/]+)(?:\/(read|images)(?:\/([^/]+))?)?)?$/.exec(path) ?? [];
+  const [, receipt, action, imageMessage] = /^support(?:\/([^/]+)(?:\/(read|images|reject-refund)(?:\/([^/]+))?)?)?$/.exec(path) ?? [];
   if (path !== 'support' && !VALID_ID.test(receipt ?? '')) throw new ApiError(404, 'Solicitud no encontrada.');
   if (action === 'images' && !VALID_ID.test(imageMessage ?? '')) throw new ApiError(404, 'Adjunto no encontrado.');
+  if (action === 'reject-refund' && !imageMessage && request.method === 'POST') {
+    if (!['owner', 'admin'].includes(actor.role)) throw new ApiError(403, 'Tu rol no permite rechazar reembolsos.');
+    const changed = await rpc(config, 'an_staff_reject_square_refund', { p_actor: actor.id, p_receipt: receipt });
+    if (!changed) throw new ApiError(409, 'Esta solicitud ya no se puede rechazar.');
+    return json({ ok: true });
+  }
   if (action === 'read' && !imageMessage && request.method === 'POST') {
     const { messages } = await readBody(request);
     if (!Array.isArray(messages) || messages.length > 25 || messages.some(message => typeof message !== 'string' || !VALID_ID.test(message))) {
@@ -377,6 +383,12 @@ async function supportTickets(config, actor, request, url, path) {
       select: supportTicketColumns, receipt: 'eq.' + receipt, limit: '1',
     }));
     if (!ticket) throw new ApiError(404, 'Solicitud no encontrada.');
+    if (ticket.details?.refund_movement_id) {
+      const [refund] = await rest(config, select('audionet_refund_requests', {
+        select: 'status,held_seconds,refunded_cents', receipt: 'eq.' + receipt, limit: '1',
+      }));
+      ticket.refund = refund;
+    }
     const messages = await rest(config, select('audionet_support_messages', {
       select: 'id,author,body,image_count,created_at', receipt: 'eq.' + receipt,
       order: 'created_at.desc,id.asc', limit: '26', offset: String(start),

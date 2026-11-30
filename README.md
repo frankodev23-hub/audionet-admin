@@ -13,7 +13,7 @@ Panel privado en español para **frankodev.online**. El sitio público **AudioNe
 
 Básico y Premium se guardan en la cuenta del cliente. El cambio de plan es administrativo y no crea un cobro, una suscripción o un beneficio de consumo. El interruptor **Créditos ilimitados** concede transcripciones sin descontar el saldo, conserva los minutos acumulados y registra el uso. Las reservas que ya existían conservan las condiciones con las que fueron creadas.
 
-El historial de pagos muestra las recargas que el webhook de AudioNet ya acreditó. Separa producción y pruebas. El reporte suma importes brutos acreditados. El proyecto no incluye reembolsos ni conciliación de intentos de pago que no llegaron al registro de créditos.
+El historial de pagos muestra las recargas que el webhook de AudioNet ya acreditó. Separa producción y pruebas. El reporte suma importes brutos acreditados. Las solicitudes de reembolso de Square se gestionan desde **Soporte**. Aplica primero la migración `20261130010000_square_refund_tracking.sql` del repositorio AudioNet en el Supabase compartido. El reembolso se ejecuta desde Square y su confirmación se concilia mediante el webhook de AudioNet.
 
 Las suscripciones se consultan en el Stripe de producción. Un administrador vincula el ID `cus_…` de la cuenta correcta en la ficha del usuario. Comprueba la identidad en Stripe antes de vincularlo. Checkout de recargas es de pago único y puede generar sesiones sin un cliente persistente. El panel muestra el estado y el catálogo de precios de las suscripciones que Stripe devuelve para el ID vinculado.
 
